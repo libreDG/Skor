@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1920, initial-scale=1.0" />
+  <title>vMix Google Sheets Seamless Ticker</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent; /* vMix 오버레이용 투명 배경 */
+      font-family: "Malgun Gothic", "Noto Sans KR", "Apple SD Gothic Neo", sans-serif;
+    }
+
+    /* 티커가 지나가는 가로 영역 */
+    #ticker-stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      /* 필요 시 아래 주석을 해제하면 반투명 배경 바가 함께 나옵니다. */
+      /* background: rgba(0, 0, 0, 0.72); */
+    }
+
+    /* 개별 문장 스타일 */
+    .ticker-item {
+      position: absolute;
+      top: 50%;
+      left: 0;
+      transform: translate3d(0, -50%, 0);
+      white-space: nowrap;
+      will-change: transform;
+
+      font-size: 42px;         /* 글자 크기 */
+      font-weight: 700;        /* 글자 굵기 */
+      color: #ffffff;          /* 글자 색상 */
+      letter-spacing: -0.02em;
+      text-shadow: 0 2px 6px rgba(0, 0, 0, 0.65); /* 배경 없이 쓸 때 가독성 보강 */
+    }
+
+    /* 문장 앞 구분 기호 스타일 (사용 시) */
+    .ticker-sep {
+      display: inline-block;
+      margin-right: 18px;
+      color: #ffd54f;
+    }
+  </style>
+</head>
+<body>
+  <div id="ticker-stage"></div>
+
+  <script>
+    // === 환경에 맞게 수정할 항목 ===
+    const CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTsM7MP7YVygXlLU7ejgx4WbNrCDdf_xElxr8EEmKZffTJFyerOeV0YOf6kStxhm4v5wotIdBwM6ex1/pub?gid=1304792199&single=true&output=csv";
+
+    const SPEED_PX_PER_SEC = 160;   // 이동 속도 (초당 픽셀 — 낮출수록 느림)
+    const GAP_PX = 220;             // 이전 문장 끝 ~ 다음 문장 시작 사이 간격(px)
+    const REFRESH_MS = 8000;        // 구글 시트 다시 읽어오는 주기(밀리초, 8초)
+
+    const COLUMN_INDEX = 0;         // 읽어올 열 번호 (0 = A열, 1 = B열, ...)
+    const SKIP_HEADER = false;      // 1행이 제목 줄이면 true, 1행부터 질문이면 false
+    const SEPARATOR_TEXT = "";      // 문장 앞 기호 (예: "•" 또는 "Q." — 필요 없으면 "")
+
+    // === 내부 상태 ===
+    const stage = document.getElementById("ticker-stage");
+    let playlist = [];              // 현재 시트에서 가져온 유효 문장 전체 목록
+    let nextIndex = 0;              // 다음에 내보낼 playlist 인덱스
+    const activeItems = [];         // 현재 화면 위에서 이동 중인 DOM 항목들
+    let lastTimestamp = null;
+
+    // 1. RFC 4180 호환 CSV 파서 (문장 안의 쉼표, 큰따옴표, 줄바꿈 처리)
+    function parseCSV(text) {
+      const rows = [];
+      let row = [];
+      let field = "";
+      let inQuotes = false;
+
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        const next = text[i + 1];
+
+        if (inQuotes) {
+          if (ch === '"' && next === '"') {
+            field += '"';
+            i++;
+          } else if (ch === '"') {
+            inQuotes = false;
+          } else {
+            field += ch;
+          }
+        } else {
+          if (ch === '"') {
+            inQuotes = true;
+          } else if (ch === ",") {
+            row.push(field);
+            field = "";
+          } else if (ch === "\r" && next === "\n") {
+            row.push(field);
+            rows.push(row);
+            row = [];
+            field = "";
+            i++;
+          } else if (ch === "\n" || ch === "\r") {
+            row.push(field);
+            rows.push(row);
+            row = [];
+            field = "";
+          } else {
+            field += ch;
+          }
+        }
+      }
+
+      if (field.length > 0 || row.length > 0) {
+        row.push(field);
+        rows.push(row);
+      }
+      return rows;
+    }
+
+    // 2. 기존 vMix 스크립트와 동일한 자리표시자 필터 ("", "Q", "Q,", "Q.", "Q:")
+    function isPlaceholder(text) {
+      const cleaned = text
+        .replace(/[\s,.:]/g, "")
+        .toUpperCase();
+      return cleaned === "" || cleaned === "Q";
+    }
+
+    // 3. 구글 시트 CSV fetch 및 목록 갱신 (현재 화면에서 이동 중인 글자는 건드리지 않음)
+    async function fetchSheet() {
+      try {
+        const urlWithBust = CSV_URL + (CSV_URL.includes("?") ? "&" : "?") + "_t=" + Date.now();
+        const res = await fetch(urlWithBust, { cache: "no-store" });
+        if (!res.ok) {
+          console.error("[티커] CSV 요청 실패:", res.status);
+          return;
+        }
+
+        const csvText = await res.text();
+        const rows = parseCSV(csvText);
+        const start = SKIP_HEADER ? 1 : 0;
+        const fresh = [];
+
+        for (let r = start; r < rows.length; r++) {
+          const cell = (rows[r][COLUMN_INDEX] || "").replace(/\s+/g, " ").trim();
+          if (!isPlaceholder(cell)) {
+            fresh.push(cell);
+          }
+        }
+
+        if (fresh.length === 0) return;
+
+        // 새 행이 추가되었을 때: 기존 순환 위치(nextIndex)는 유지해 끊김 없이 이어서 재생
+        const wasEmpty = playlist.length === 0;
+        playlist = fresh;
+
+        if (wasEmpty) {
+          nextIndex = 0;
+          spawnNext();
+        } else if (nextIndex >= playlist.length) {
+          nextIndex = 0;
+        }
+
+        console.log("[티커] 시트 갱신 완료 | 유효 문장 수:", playlist.length);
+      } catch (err) {
+        console.error("[티커] 갱신 오류:", err);
+      }
+    }
+
+    // 4. 다음 문장 1개를 오른쪽 끝에서 출발시키기
+    function spawnNext() {
+      if (playlist.length === 0) return;
+
+      const text = playlist[nextIndex];
+      nextIndex = (nextIndex + 1) % playlist.length;
+
+      const el = document.createElement("div");
+      el.className = "ticker-item";
+
+      if (SEPARATOR_TEXT) {
+        const sep = document.createElement("span");
+        sep.className = "ticker-sep";
+        sep.textContent = SEPARATOR_TEXT;
+        el.appendChild(sep);
+      }
+
+      el.appendChild(document.createTextNode(text));
+      stage.appendChild(el);
+
+      const width = el.getBoundingClientRect().width;
+      const startX = stage.clientWidth;
+
+      el.style.transform = `translate3d(${startX}px, -50%, 0)`;
+      activeItems.push({ el, x: startX, width });
+    }
+
+    // 5. 매 프레임 부드러운 이동 및 꼬리물기 판정
+    function animate(timestamp) {
+      if (lastTimestamp === null) {
+        lastTimestamp = timestamp;
+      }
+
+      // 탭 전환 등으로 큰 델타가 생겨 화면이 튀는 것 방지 (최대 50ms)
+      const dt = Math.min((timestamp - lastTimestamp) / 1000, 0.05);
+      lastTimestamp = timestamp;
+
+      const movePx = SPEED_PX_PER_SEC * dt;
+
+      for (let i = activeItems.length - 1; i >= 0; i--) {
+        const item = activeItems[i];
+        item.x -= movePx;
+        item.el.style.transform = `translate3d(${item.x}px, -50%, 0)`;
+
+        // 화면 왼쪽 밖으로 완전히 빠져나간 요소 정리
+        if (item.x + item.width < -40) {
+          item.el.remove();
+          activeItems.splice(i, 1);
+        }
+      }
+
+      // 마지막 문장의 오른쪽 끝이 GAP_PX만큼 들어오면 다음 문장 바로 출발
+      if (playlist.length > 0) {
+        if (activeItems.length === 0) {
+          spawnNext();
+        } else {
+          const last = activeItems[activeItems.length - 1];
+          const lastRightEdge = last.x + last.width;
+          if (lastRightEdge <= stage.clientWidth - GAP_PX) {
+            spawnNext();
+          }
+        }
+      }
+
+      requestAnimationFrame(animate);
+    }
+
+    // 시작
+    fetchSheet();
+    setInterval(fetchSheet, REFRESH_MS);
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
