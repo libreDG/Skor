@@ -5,12 +5,7 @@
   <meta name="viewport" content="width=1920, initial-scale=1.0" />
   <title>vMix Google Sheets Seamless Ticker</title>
   <style>
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-
+    * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
       width: 100%;
       height: 100%;
@@ -18,14 +13,13 @@
       background: transparent;
       font-family: "Malgun Gothic", "Noto Sans KR", "Apple SD Gothic Neo", sans-serif;
     }
-
     #ticker-stage {
       position: relative;
       width: 100%;
       height: 100%;
       overflow: hidden;
+      transition: opacity 0.35s ease;
     }
-
     .ticker-item {
       position: absolute;
       top: 50%;
@@ -33,17 +27,13 @@
       transform: translate3d(0, -50%, 0);
       white-space: nowrap;
       will-change: transform;
-      font-size: 42px;
       font-weight: 700;
-      color: #ffffff;
       letter-spacing: -0.02em;
       text-shadow: 0 2px 6px rgba(0, 0, 0, 0.65);
     }
-
     .ticker-sep {
       display: inline-block;
       margin-right: 18px;
-      color: #ffd54f;
     }
   </style>
 </head>
@@ -51,118 +41,113 @@
   <div id="ticker-stage"></div>
 
   <script>
-    const DEFAULTS = {
-      csv: "https://docs.google.com/spreadsheets/d/1al8jCvQXeswqpfctI6DvP5SJ4iOWohnXKWEQyT6v4l4/gviz/tq?tqx=out:csv&sheet=MAIN",
+    // 고정 데이터 소스 (MAIN 탭)
+    const CSV_URL = "https://docs.google.com/spreadsheets/d/1al8jCvQXeswqpfctI6DvP5SJ4iOWohnXKWEQyT6v4l4/gviz/tq?tqx=out:csv&sheet=MAIN";
+
+    // Firebase Realtime DB URL (Controller.html과 동일)
+    const FIREBASE_DB_URL = "https://skorticker-default-rtdb.asia-southeast1.firebasedatabase.app/";
+    const STATE_KEY = "skor_ticker_state_v2";
+
+    let cfg = {
+      visible: true,
       speed: 160,
       gap: 220,
       size: 42,
       color: "#ffffff",
-      font: "",
+      font: "Malgun Gothic",
       sep: "",
       sepColor: "#ffd54f",
       col: 0,
-      skipHeader: true,  // A1 안내 문구("비그릿츠 연동용 시트입니다.") 제외
-      refresh: 5000,     // 5초마다 시트 재조회
-      bg: ""
+      skipHeader: true,
+      refreshMs: 5000,
+      bg: "",
+      restartSeq: 0,
+      refreshSeq: 0
     };
 
-    const params = new URLSearchParams(window.location.search);
-
-    function getNumberParam(name, fallback, minVal) {
-      const raw = params.get(name);
-      if (raw === null || raw === "") return fallback;
-      const num = Number(raw);
-      if (!Number.isFinite(num)) return fallback;
-      return (minVal !== undefined && num < minVal) ? minVal : num;
-    }
-
-    function getColorParam(name, fallback) {
-      const raw = params.get(name);
-      if (!raw) return fallback;
-      const trimmed = raw.trim();
-      if (/^[0-9a-fA-F]{3,8}$/.test(trimmed)) return "#" + trimmed;
-      return trimmed;
-    }
-
-    function getBoolParam(name, fallback) {
-      const raw = params.get(name);
-      if (raw === null) return fallback;
-      return raw === "1" || raw.toLowerCase() === "true";
-    }
-
-    const CSV_URL = params.get("csv") || DEFAULTS.csv;
-    const SPEED_PX_PER_SEC = getNumberParam("speed", DEFAULTS.speed, 10);
-    const GAP_PX = getNumberParam("gap", DEFAULTS.gap, 0);
-    const FONT_SIZE_PX = getNumberParam("size", DEFAULTS.size, 10);
-    const TEXT_COLOR = getColorParam("color", DEFAULTS.color);
-    const FONT_FAMILY = params.get("font") || DEFAULTS.font;
-    const SEPARATOR_TEXT = params.has("sep") ? params.get("sep") : DEFAULTS.sep;
-    const SEP_COLOR = getColorParam("sepColor", DEFAULTS.sepColor);
-    const COLUMN_INDEX = Math.floor(getNumberParam("col", DEFAULTS.col, 0));
-    const SKIP_HEADER = getBoolParam("skipHeader", DEFAULTS.skipHeader);
-    const REFRESH_MS = getNumberParam("refresh", DEFAULTS.refresh, 1000);
-    const BG_COLOR = getColorParam("bg", DEFAULTS.bg);
-
-    if (FONT_FAMILY) {
-      document.body.style.fontFamily = `"${FONT_FAMILY}", "Malgun Gothic", "Noto Sans KR", "Apple SD Gothic Neo", sans-serif`;
-    }
-
     const stage = document.getElementById("ticker-stage");
-    if (BG_COLOR) {
-      stage.style.background = BG_COLOR;
-    }
-
     let playlist = [];
     let nextIndex = 0;
     const activeItems = [];
     let lastTimestamp = null;
+    let lastCsvRaw = "";
+    let lastRestartSeq = 0;
+    let lastRefreshSeq = 0;
+    let sheetTimer = null;
+
+    function applyVisualConfig() {
+      stage.style.opacity = cfg.visible ? "1" : "0";
+      stage.style.background = cfg.bg || "transparent";
+      document.body.style.fontFamily = `"${cfg.font || "Malgun Gothic"}", "Malgun Gothic", "Noto Sans KR", sans-serif`;
+
+      activeItems.forEach((item) => {
+        item.el.style.fontSize = cfg.size + "px";
+        item.el.style.color = cfg.color;
+        const sepEl = item.el.querySelector(".ticker-sep");
+        if (sepEl) sepEl.style.color = cfg.sepColor;
+      });
+    }
+
+    function restartTicker() {
+      activeItems.forEach((item) => item.el.remove());
+      activeItems.length = 0;
+      nextIndex = 0;
+      if (playlist.length > 0) spawnNext();
+      console.log("[티커] Restart 실행");
+    }
+
+    function resetSheetTimer() {
+      if (sheetTimer) clearInterval(sheetTimer);
+      const ms = Math.max(2000, Number(cfg.refreshMs) || 5000);
+      sheetTimer = setInterval(() => fetchSheet(false), ms);
+    }
+
+    function applyRemoteState(incoming, isInitial = false) {
+      if (!incoming || typeof incoming !== "object") return;
+
+      const prevRefreshMs = cfg.refreshMs;
+      const prevSkipHeader = cfg.skipHeader;
+      cfg = { ...cfg, ...incoming };
+      applyVisualConfig();
+
+      if (prevRefreshMs !== cfg.refreshMs) resetSheetTimer();
+      if (prevSkipHeader !== cfg.skipHeader) fetchSheet(true);
+
+      if (isInitial) {
+        lastRestartSeq = cfg.restartSeq || 0;
+        lastRefreshSeq = cfg.refreshSeq || 0;
+        return;
+      }
+
+      if ((cfg.restartSeq || 0) > lastRestartSeq) {
+        lastRestartSeq = cfg.restartSeq;
+        restartTicker();
+      }
+      if ((cfg.refreshSeq || 0) > lastRefreshSeq) {
+        lastRefreshSeq = cfg.refreshSeq;
+        console.log("[티커] Refresh 명령 수신");
+        fetchSheet(true);
+      }
+    }
 
     function parseCSV(text) {
       const rows = [];
-      let row = [];
-      let field = "";
-      let inQuotes = false;
-
+      let row = [], field = "", inQuotes = false;
       for (let i = 0; i < text.length; i++) {
-        const ch = text[i];
-        const next = text[i + 1];
-
+        const ch = text[i], next = text[i + 1];
         if (inQuotes) {
-          if (ch === '"' && next === '"') {
-            field += '"';
-            i++;
-          } else if (ch === '"') {
-            inQuotes = false;
-          } else {
-            field += ch;
-          }
+          if (ch === '"' && next === '"') { field += '"'; i++; }
+          else if (ch === '"') inQuotes = false;
+          else field += ch;
         } else {
-          if (ch === '"') {
-            inQuotes = true;
-          } else if (ch === ",") {
-            row.push(field);
-            field = "";
-          } else if (ch === "\r" && next === "\n") {
-            row.push(field);
-            rows.push(row);
-            row = [];
-            field = "";
-            i++;
-          } else if (ch === "\n" || ch === "\r") {
-            row.push(field);
-            rows.push(row);
-            row = [];
-            field = "";
-          } else {
-            field += ch;
-          }
+          if (ch === '"') inQuotes = true;
+          else if (ch === ",") { row.push(field); field = ""; }
+          else if (ch === "\r" && next === "\n") { row.push(field); rows.push(row); row = []; field = ""; i++; }
+          else if (ch === "\n" || ch === "\r") { row.push(field); rows.push(row); row = []; field = ""; }
+          else field += ch;
         }
       }
-
-      if (field.length > 0 || row.length > 0) {
-        row.push(field);
-        rows.push(row);
-      }
+      if (field.length > 0 || row.length > 0) { row.push(field); rows.push(row); }
       return rows;
     }
 
@@ -171,49 +156,33 @@
       return cleaned === "" || cleaned === "Q";
     }
 
-    async function fetchSheet() {
-      console.log("[티커] 요청 시작:", CSV_URL);
+    async function fetchSheet(force = false) {
       try {
-        const urlWithBust = CSV_URL + (CSV_URL.includes("?") ? "&" : "?") + "_t=" + Date.now();
-        const res = await fetch(urlWithBust, { cache: "no-store" });
-        if (!res.ok) {
-          console.error("[티커] CSV 요청 실패 | HTTP 상태:", res.status);
-          return;
-        }
-
+        const url = CSV_URL + "&_t=" + Date.now();
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) return;
         const csvText = await res.text();
+        if (!force && csvText === lastCsvRaw) return;
+        lastCsvRaw = csvText;
+
         const rows = parseCSV(csvText);
-        const start = SKIP_HEADER ? 1 : 0;
+        const start = cfg.skipHeader ? 1 : 0;
         const fresh = [];
-
         for (let r = start; r < rows.length; r++) {
-          const cell = (rows[r][COLUMN_INDEX] || "").replace(/\s+/g, " ").trim();
-          if (!isPlaceholder(cell)) {
-            fresh.push(cell);
-          }
+          const cell = (rows[r][cfg.col || 0] || "").replace(/\s+/g, " ").trim();
+          if (!isPlaceholder(cell)) fresh.push(cell);
         }
-
-        if (fresh.length === 0) {
-          console.warn(
-            `[티커] 유효 문장 0개 | 전체 행: ${rows.length} | col=${COLUMN_INDEX} | skipHeader=${SKIP_HEADER} | 첫 행 원본:`,
-            rows[0] || "(없음)"
-          );
-          return;
-        }
+        if (fresh.length === 0) return;
 
         const wasEmpty = playlist.length === 0;
         playlist = fresh;
-
         if (wasEmpty) {
           nextIndex = 0;
           spawnNext();
         } else if (nextIndex >= playlist.length) {
           nextIndex = 0;
         }
-
-        console.log(
-          `[티커] 갱신 완료 | 유효 문장 수: ${playlist.length} | 첫 문장: "${playlist[0].slice(0, 30)}"`
-        );
+        console.log(`[티커] 갱신 완료 | 문장 수: ${playlist.length}`);
       } catch (err) {
         console.error("[티커] 갱신 오류:", err);
       }
@@ -221,29 +190,26 @@
 
     function spawnNext() {
       if (playlist.length === 0) return;
-
       const text = playlist[nextIndex];
       nextIndex = (nextIndex + 1) % playlist.length;
 
       const el = document.createElement("div");
       el.className = "ticker-item";
-      el.style.fontSize = FONT_SIZE_PX + "px";
-      el.style.color = TEXT_COLOR;
+      el.style.fontSize = cfg.size + "px";
+      el.style.color = cfg.color;
 
-      if (SEPARATOR_TEXT) {
+      if (cfg.sep) {
         const sep = document.createElement("span");
         sep.className = "ticker-sep";
-        sep.style.color = SEP_COLOR;
-        sep.textContent = SEPARATOR_TEXT;
+        sep.style.color = cfg.sepColor;
+        sep.textContent = cfg.sep;
         el.appendChild(sep);
       }
-
       el.appendChild(document.createTextNode(text));
       stage.appendChild(el);
 
       const width = el.getBoundingClientRect().width;
       const startX = stage.clientWidth;
-
       el.style.transform = `translate3d(${startX}px, -50%, 0)`;
       activeItems.push({ el, x: startX, width });
     }
@@ -253,13 +219,11 @@
       const dt = Math.min((timestamp - lastTimestamp) / 1000, 0.05);
       lastTimestamp = timestamp;
 
-      const movePx = SPEED_PX_PER_SEC * dt;
-
+      const movePx = Number(cfg.speed) * dt;
       for (let i = activeItems.length - 1; i >= 0; i--) {
         const item = activeItems[i];
         item.x -= movePx;
         item.el.style.transform = `translate3d(${item.x}px, -50%, 0)`;
-
         if (item.x + item.width < -40) {
           item.el.remove();
           activeItems.splice(i, 1);
@@ -271,17 +235,47 @@
           spawnNext();
         } else {
           const last = activeItems[activeItems.length - 1];
-          if (last.x + last.width <= stage.clientWidth - GAP_PX) {
-            spawnNext();
-          }
+          if (last.x + last.width <= stage.clientWidth - Number(cfg.gap)) spawnNext();
         }
       }
-
       requestAnimationFrame(animate);
     }
 
-    fetchSheet();
-    setInterval(fetchSheet, REFRESH_MS);
+    // 로컬 제어 수신
+    if ("BroadcastChannel" in window) {
+      new BroadcastChannel(STATE_KEY).onmessage = (e) => applyRemoteState(e.data, false);
+    }
+    window.addEventListener("storage", (e) => {
+      if (e.key === STATE_KEY && e.newValue) {
+        try { applyRemoteState(JSON.parse(e.newValue), false); } catch (err) {}
+      }
+    });
+
+    // Firebase 실시간 폴링
+    async function pollFirebase(isInitial = false) {
+      if (!FIREBASE_DB_URL) return;
+      try {
+        const base = FIREBASE_DB_URL.replace(/\/$/, "");
+        const res = await fetch(`${base}/ticker_state.json?_t=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data) applyRemoteState(data, isInitial);
+      } catch (e) {}
+    }
+
+    // 초기화
+    try {
+      const local = JSON.parse(localStorage.getItem(STATE_KEY));
+      if (local) applyRemoteState(local, true);
+    } catch (e) {}
+
+    applyVisualConfig();
+    fetchSheet(true);
+    resetSheetTimer();
+    if (FIREBASE_DB_URL) {
+      pollFirebase(true);
+      setInterval(() => pollFirebase(false), 1000);
+    }
     requestAnimationFrame(animate);
   </script>
 </body>
