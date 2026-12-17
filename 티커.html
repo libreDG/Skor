@@ -19,17 +19,13 @@
       font-family: "Malgun Gothic", "Noto Sans KR", "Apple SD Gothic Neo", sans-serif;
     }
 
-    /* 티커가 지나가는 가로 영역 */
     #ticker-stage {
       position: relative;
       width: 100%;
       height: 100%;
       overflow: hidden;
-      /* 필요 시 아래 주석을 해제하면 반투명 배경 바가 함께 나옵니다. */
-      /* background: rgba(0, 0, 0, 0.72); */
     }
 
-    /* 개별 문장 스타일 */
     .ticker-item {
       position: absolute;
       top: 50%;
@@ -38,14 +34,13 @@
       white-space: nowrap;
       will-change: transform;
 
-      font-size: 42px;         /* 글자 크기 */
-      font-weight: 700;        /* 글자 굵기 */
-      color: #ffffff;          /* 글자 색상 */
+      font-size: 42px;
+      font-weight: 700;
+      color: #ffffff;
       letter-spacing: -0.02em;
-      text-shadow: 0 2px 6px rgba(0, 0, 0, 0.65); /* 배경 없이 쓸 때 가독성 보강 */
+      text-shadow: 0 2px 6px rgba(0, 0, 0, 0.65);
     }
 
-    /* 문장 앞 구분 기호 스타일 (사용 시) */
     .ticker-sep {
       display: inline-block;
       margin-right: 18px;
@@ -57,25 +52,73 @@
   <div id="ticker-stage"></div>
 
   <script>
-    // === 환경에 맞게 수정할 항목 ===
-    const CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTsM7MP7YVygXlLU7ejgx4WbNrCDdf_xElxr8EEmKZffTJFyerOeV0YOf6kStxhm4v5wotIdBwM6ex1/pub?gid=1304792199&single=true&output=csv";
+    // === 기본 설정값 (URL 파라미터가 없을 때 적용되는 값) ===
+    const DEFAULTS = {
+      csv: "https://docs.google.com/spreadsheets/d/e/2PACX-1vR1BLtaPLA6VNFK_ERk3lBqIBKNyiI5p_0NISP20MTjB3lCz4vCqL5-aq2oc50phhfASZVyxy4esTae/pub?output=csv",
+      speed: 160,          // 이동 속도 (초당 픽셀)
+      gap: 220,            // 문장 사이 간격 (px)
+      size: 42,            // 글자 크기 (px)
+      color: "#ffffff",    // 글자 색상
+      sep: "",             // 문장 앞 구분 기호 (예: "•", "Q.", "｜")
+      sepColor: "#ffd54f", // 구분 기호 색상
+      col: 0,              // 읽어올 열 번호 (0=A열, 1=B열, 2=C열...)
+      skipHeader: false,   // 1행 제목 줄 제외 여부
+      refresh: 8000,       // 시트 갱신 주기 (ms)
+      bg: ""               // 배경색 (비워두면 투명, 예: rgba(0,0,0,0.72) 또는 000000)
+    };
 
-    const SPEED_PX_PER_SEC = 160;   // 이동 속도 (초당 픽셀 — 낮출수록 느림)
-    const GAP_PX = 220;             // 이전 문장 끝 ~ 다음 문장 시작 사이 간격(px)
-    const REFRESH_MS = 8000;        // 구글 시트 다시 읽어오는 주기(밀리초, 8초)
+    // === URL 파라미터 파싱 ===
+    const params = new URLSearchParams(window.location.search);
 
-    const COLUMN_INDEX = 0;         // 읽어올 열 번호 (0 = A열, 1 = B열, ...)
-    const SKIP_HEADER = false;      // 1행이 제목 줄이면 true, 1행부터 질문이면 false
-    const SEPARATOR_TEXT = "";      // 문장 앞 기호 (예: "•" 또는 "Q." — 필요 없으면 "")
+    function getNumberParam(name, fallback, minVal) {
+      const raw = params.get(name);
+      if (raw === null || raw === "") return fallback;
+      const num = Number(raw);
+      if (!Number.isFinite(num)) return fallback;
+      return (minVal !== undefined && num < minVal) ? minVal : num;
+    }
+
+    function getColorParam(name, fallback) {
+      const raw = params.get(name);
+      if (!raw) return fallback;
+      const trimmed = raw.trim();
+      if (/^[0-9a-fA-F]{3,8}$/.test(trimmed)) {
+        return "#" + trimmed;
+      }
+      return trimmed;
+    }
+
+    function getBoolParam(name, fallback) {
+      const raw = params.get(name);
+      if (raw === null) return fallback;
+      return raw === "1" || raw.toLowerCase() === "true";
+    }
+
+    const CSV_URL = params.get("csv") || DEFAULTS.csv;
+    const SPEED_PX_PER_SEC = getNumberParam("speed", DEFAULTS.speed, 10);
+    const GAP_PX = getNumberParam("gap", DEFAULTS.gap, 0);
+    const FONT_SIZE_PX = getNumberParam("size", DEFAULTS.size, 10);
+    const TEXT_COLOR = getColorParam("color", DEFAULTS.color);
+    const SEPARATOR_TEXT = params.has("sep") ? params.get("sep") : DEFAULTS.sep;
+    const SEP_COLOR = getColorParam("sepColor", DEFAULTS.sepColor);
+    const COLUMN_INDEX = Math.floor(getNumberParam("col", DEFAULTS.col, 0));
+    const SKIP_HEADER = getBoolParam("skipHeader", DEFAULTS.skipHeader);
+    const REFRESH_MS = getNumberParam("refresh", DEFAULTS.refresh, 1000);
+    const BG_COLOR = getColorParam("bg", DEFAULTS.bg);
+
+    // === 배경색 적용 (지정된 경우만) ===
+    const stage = document.getElementById("ticker-stage");
+    if (BG_COLOR) {
+      stage.style.background = BG_COLOR;
+    }
 
     // === 내부 상태 ===
-    const stage = document.getElementById("ticker-stage");
-    let playlist = [];              // 현재 시트에서 가져온 유효 문장 전체 목록
-    let nextIndex = 0;              // 다음에 내보낼 playlist 인덱스
-    const activeItems = [];         // 현재 화면 위에서 이동 중인 DOM 항목들
+    let playlist = [];
+    let nextIndex = 0;
+    const activeItems = [];
     let lastTimestamp = null;
 
-    // 1. RFC 4180 호환 CSV 파서 (문장 안의 쉼표, 큰따옴표, 줄바꿈 처리)
+    // 1. RFC 4180 호환 CSV 파서
     function parseCSV(text) {
       const rows = [];
       let row = [];
@@ -125,7 +168,7 @@
       return rows;
     }
 
-    // 2. 기존 vMix 스크립트와 동일한 자리표시자 필터 ("", "Q", "Q,", "Q.", "Q:")
+    // 2. 자리표시자 필터 ("", "Q", "Q,", "Q.", "Q:")
     function isPlaceholder(text) {
       const cleaned = text
         .replace(/[\s,.:]/g, "")
@@ -133,7 +176,7 @@
       return cleaned === "" || cleaned === "Q";
     }
 
-    // 3. 구글 시트 CSV fetch 및 목록 갱신 (현재 화면에서 이동 중인 글자는 건드리지 않음)
+    // 3. 구글 시트 CSV fetch 및 목록 갱신
     async function fetchSheet() {
       try {
         const urlWithBust = CSV_URL + (CSV_URL.includes("?") ? "&" : "?") + "_t=" + Date.now();
@@ -157,7 +200,6 @@
 
         if (fresh.length === 0) return;
 
-        // 새 행이 추가되었을 때: 기존 순환 위치(nextIndex)는 유지해 끊김 없이 이어서 재생
         const wasEmpty = playlist.length === 0;
         playlist = fresh;
 
@@ -168,7 +210,9 @@
           nextIndex = 0;
         }
 
-        console.log("[티커] 시트 갱신 완료 | 유효 문장 수:", playlist.length);
+        console.log(
+          `[티커] 갱신 완료 | 문장 수: ${playlist.length} | col=${COLUMN_INDEX} speed=${SPEED_PX_PER_SEC} gap=${GAP_PX} size=${FONT_SIZE_PX}`
+        );
       } catch (err) {
         console.error("[티커] 갱신 오류:", err);
       }
@@ -183,10 +227,13 @@
 
       const el = document.createElement("div");
       el.className = "ticker-item";
+      el.style.fontSize = FONT_SIZE_PX + "px";
+      el.style.color = TEXT_COLOR;
 
       if (SEPARATOR_TEXT) {
         const sep = document.createElement("span");
         sep.className = "ticker-sep";
+        sep.style.color = SEP_COLOR;
         sep.textContent = SEPARATOR_TEXT;
         el.appendChild(sep);
       }
@@ -207,7 +254,6 @@
         lastTimestamp = timestamp;
       }
 
-      // 탭 전환 등으로 큰 델타가 생겨 화면이 튀는 것 방지 (최대 50ms)
       const dt = Math.min((timestamp - lastTimestamp) / 1000, 0.05);
       lastTimestamp = timestamp;
 
@@ -218,14 +264,12 @@
         item.x -= movePx;
         item.el.style.transform = `translate3d(${item.x}px, -50%, 0)`;
 
-        // 화면 왼쪽 밖으로 완전히 빠져나간 요소 정리
         if (item.x + item.width < -40) {
           item.el.remove();
           activeItems.splice(i, 1);
         }
       }
 
-      // 마지막 문장의 오른쪽 끝이 GAP_PX만큼 들어오면 다음 문장 바로 출발
       if (playlist.length > 0) {
         if (activeItems.length === 0) {
           spawnNext();
