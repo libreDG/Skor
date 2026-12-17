@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>vMix 티커 컨트롤러</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Malgun Gothic", "Noto Sans KR", sans-serif;
+      background: #111827;
+      color: #f3f4f6;
+      padding: 24px;
+      line-height: 1.5;
+    }
+    .container {
+      max-width: 960px;
+      margin: 0 auto;
+    }
+    h1 {
+      font-size: 22px;
+      margin-bottom: 6px;
+    }
+    .subtitle {
+      font-size: 13px;
+      color: #9ca3af;
+      margin-bottom: 20px;
+    }
+    /* 미리보기 영역 */
+    .preview-box {
+      border: 1px solid #374151;
+      border-radius: 10px;
+      overflow: hidden;
+      margin-bottom: 20px;
+      background-image:
+        linear-gradient(45deg, #1f2937 25%, transparent 25%),
+        linear-gradient(-45deg, #1f2937 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #1f2937 75%),
+        linear-gradient(-45deg, transparent 75%, #1f2937 75%);
+      background-size: 20px 20px;
+      background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+      background-color: #111827;
+    }
+    .preview-label {
+      background: #1f2937;
+      padding: 6px 12px;
+      font-size: 12px;
+      color: #9ca3af;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    #preview-stage {
+      position: relative;
+      width: 100%;
+      height: 110px;
+      overflow: hidden;
+    }
+    .preview-item {
+      position: absolute;
+      top: 50%;
+      left: 0;
+      white-space: nowrap;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      text-shadow: 0 2px 6px rgba(0, 0, 0, 0.65);
+      will-change: transform;
+    }
+    /* 설정 폼 */
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: #1f2937;
+      border: 1px solid #374151;
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .card h2 {
+      font-size: 14px;
+      color: #60a5fa;
+      margin-bottom: 12px;
+    }
+    .field {
+      margin-bottom: 12px;
+    }
+    .field:last-child { margin-bottom: 0; }
+    label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      color: #d1d5db;
+      margin-bottom: 4px;
+    }
+    label .val {
+      color: #fbbf24;
+      font-weight: 600;
+    }
+    input[type="text"],
+    input[type="number"],
+    select {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid #4b5563;
+      background: #111827;
+      color: #f9fafb;
+      font-size: 13px;
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: #3b82f6;
+    }
+    input[type="color"] {
+      width: 100%;
+      height: 36px;
+      border: 1px solid #4b5563;
+      border-radius: 6px;
+      background: #111827;
+      cursor: pointer;
+    }
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: #e5e7eb;
+      cursor: pointer;
+    }
+    .full { grid-column: 1 / -1; }
+    /* 결과 URL 박스 */
+    .result-card {
+      background: #1f2937;
+      border: 1px solid #3b82f6;
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .result-card h2 {
+      font-size: 14px;
+      color: #93c5fd;
+      margin-bottom: 10px;
+    }
+    #output-url {
+      width: 100%;
+      min-height: 68px;
+      padding: 10px;
+      border-radius: 6px;
+      border: 1px solid #4b5563;
+      background: #111827;
+      color: #a7f3d0;
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      resize: vertical;
+      margin-bottom: 10px;
+    }
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    button {
+      padding: 9px 16px;
+      border-radius: 6px;
+      border: none;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-primary { background: #2563eb; color: #fff; }
+    .btn-primary:hover { background: #1d4ed8; }
+    .btn-secondary { background: #374151; color: #f3f4f6; }
+    .btn-secondary:hover { background: #4b5563; }
+    .toast {
+      font-size: 12px;
+      color: #34d399;
+      margin-left: 8px;
+      align-self: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>vMix 티커 컨트롤러</h1>
+    <p class="subtitle">설정 값을 바꾸면 미리보기와 vMix Web Browser용 URL이 실시간으로 생성됩니다.</p>
+
+    <div class="preview-box">
+      <div class="preview-label">
+        <span>실시간 미리보기 (투명 영역은 격자무늬로 표시)</span>
+        <span id="preview-info">160 px/s · 간격 220px · 42px</span>
+      </div>
+      <div id="preview-stage"></div>
+    </div>
+
+    <div class="grid">
+      <div class="card full">
+        <h2>데이터 소스 (Google Sheets CSV)</h2>
+        <div class="field">
+          <label for="csv">구글 시트 CSV URL</label>
+          <input type="text" id="csv" />
+        </div>
+        <div class="grid" style="margin-bottom: 0; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));">
+          <div class="field">
+            <label for="col">읽어올 열</label>
+            <select id="col">
+              <option value="0">A열 (0)</option>
+              <option value="1">B열 (1)</option>
+              <option value="2">C열 (2)</option>
+              <option value="3">D열 (3)</option>
+              <option value="4">E열 (4)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="refresh">갱신 주기 (ms) <span class="val" id="refresh-val">8000</span></label>
+            <input type="number" id="refresh" min="1000" step="1000" />
+          </div>
+          <div class="field" style="display:flex; align-items:flex-end; padding-bottom: 8px;">
+            <label class="checkbox-row">
+              <input type="checkbox" id="skipHeader" />
+              1행 제목 줄 제외
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>폰트 및 글자</h2>
+        <div class="field">
+          <label for="fontPreset">폰트 선택</label>
+          <select id="fontPreset">
+            <option value="Malgun Gothic">맑은 고딕 (Malgun Gothic)</option>
+            <option value="Noto Sans KR">Noto Sans KR</option>
+            <option value="Pretendard">Pretendard</option>
+            <option value="Nanum Gothic">나눔고딕 (Nanum Gothic)</option>
+            <option value="Apple SD Gothic Neo">Apple SD Gothic Neo</option>
+            <option value="custom">직접 입력</option>
+          </select>
+        </div>
+        <div class="field" id="custom-font-wrap" style="display:none;">
+          <label for="customFont">직접 입력 폰트명</label>
+          <input type="text" id="customFont" placeholder="예: Spoqa Han Sans Neo" />
+        </div>
+        <div class="field">
+          <label for="size">글자 크기 (px) <span class="val" id="size-val">42px</span></label>
+          <input type="range" id="size" min="20" max="90" step="1" />
+        </div>
+        <div class="field">
+          <label for="color">글자 색상</label>
+          <input type="color" id="color" />
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>이동 및 간격</h2>
+        <div class="field">
+          <label for="speed">이동 속도 (px/초) <span class="val" id="speed-val">160</span></label>
+          <input type="range" id="speed" min="40" max="400" step="5" />
+        </div>
+        <div class="field">
+          <label for="gap">문장 사이 간격 (px) <span class="val" id="gap-val">220px</span></label>
+          <input type="range" id="gap" min="40" max="600" step="10" />
+        </div>
+        <div class="field">
+          <label for="previewText">미리보기 문구</label>
+          <input type="text" id="previewText" value="구글 시트와 실시간으로 연동되는 vMix 티커 미리보기 문장입니다." />
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>구분 기호 및 배경</h2>
+        <div class="field">
+          <label for="sep">문장 앞 구분 기호</label>
+          <input type="text" id="sep" placeholder="예: Q. 또는 • 또는 |" />
+        </div>
+        <div class="field">
+          <label for="sepColor">구분 기호 색상</label>
+          <input type="color" id="sepColor" />
+        </div>
+        <div class="field">
+          <label class="checkbox-row" style="margin-bottom: 8px;">
+            <input type="checkbox" id="bgTransparent" checked />
+            배경 투명하게 (vMix 오버레이용)
+          </label>
+          <div id="bg-controls" style="display:none;">
+            <label for="bgColor">배경색</label>
+            <input type="color" id="bgColor" style="margin-bottom:8px;" />
+            <label for="bgOpacity">배경 투명도 <span class="val" id="bgOpacity-val">0.72</span></label>
+            <input type="range" id="bgOpacity" min="0.1" max="1" step="0.02" />
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="result-card">
+      <h2>생성된 vMix Web Browser용 URL</h2>
+      <textarea id="output-url" readonly></textarea>
+      <div class="btn-row">
+        <button class="btn-primary" id="copy-btn">URL 복사</button>
+        <button class="btn-secondary" id="open-btn">새 창에서 티커 열기</button>
+        <button class="btn-secondary" id="reset-btn">기본값으로 초기화</button>
+        <span class="toast" id="toast"></span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const TICKER_BASE_URL = "https://libredg.github.io/Skor/%ED%8B%B0%EC%BB%A4.html";
+    const DEFAULT_CSV = "https://docs.google.com/spreadsheets/d/e/2PACX-1vR1BLtaPLA6VNFK_ERk3lBqIBKNyiI5p_0NISP20MTjB3lCz4vCqL5-aq2oc50phhfASZVyxy4esTae/pub?output=csv";
+    const STORAGE_KEY = "vmix_ticker_controller_v1";
+
+    const DEFAULTS = {
+      csv: DEFAULT_CSV,
+      fontPreset: "Malgun Gothic",
+      customFont: "",
+      size: 42,
+      color: "#ffffff",
+      speed: 160,
+      gap: 220,
+      sep: "",
+      sepColor: "#ffd54f",
+      col: "0",
+      skipHeader: false,
+      refresh: 8000,
+      bgTransparent: true,
+      bgColor: "#000000",
+      bgOpacity: 0.72
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function getState() {
+      return {
+        csv: $("csv").value.trim(),
+        fontPreset: $("fontPreset").value,
+        customFont: $("customFont").value.trim(),
+        size: Number($("size").value),
+        color: $("color").value,
+        speed: Number($("speed").value),
+        gap: Number($("gap").value),
+        sep: $("sep").value,
+        sepColor: $("sepColor").value,
+        col: $("col").value,
+        skipHeader: $("skipHeader").checked,
+        refresh: Number($("refresh").value),
+        bgTransparent: $("bgTransparent").checked,
+        bgColor: $("bgColor").value,
+        bgOpacity: Number($("bgOpacity").value)
+      };
+    }
+
+    function applyState(s) {
+      $("csv").value = s.csv;
+      $("fontPreset").value = s.fontPreset;
+      $("customFont").value = s.customFont;
+      $("size").value = s.size;
+      $("color").value = s.color;
+      $("speed").value = s.speed;
+      $("gap").value = s.gap;
+      $("sep").value = s.sep;
+      $("sepColor").value = s.sepColor;
+      $("col").value = s.col;
+      $("skipHeader").checked = !!s.skipHeader;
+      $("refresh").value = s.refresh;
+      $("bgTransparent").checked = !!s.bgTransparent;
+      $("bgColor").value = s.bgColor;
+      $("bgOpacity").value = s.bgOpacity;
+      updateUI();
+    }
+
+    function hexToRgba(hex, alpha) {
+      const h = hex.replace("#", "");
+      const r = parseInt(h.substring(0, 2), 16);
+      const g = parseInt(h.substring(2, 4), 16);
+      const b = parseInt(h.substring(4, 6), 16);
+      return `rgba(${r},${g},${b},${alpha})`;
+    }
+
+    function getSelectedFont(s) {
+      return s.fontPreset === "custom" ? (s.customFont || "Malgun Gothic") : s.fontPreset;
+    }
+
+    function buildUrl(s) {
+      const p = new URLSearchParams();
+      if (s.speed !== DEFAULTS.speed) p.set("speed", String(s.speed));
+      if (s.gap !== DEFAULTS.gap) p.set("gap", String(s.gap));
+      if (s.size !== DEFAULTS.size) p.set("size", String(s.size));
+      if (s.color.toLowerCase() !== DEFAULTS.color) p.set("color", s.color.replace("#", ""));
+
+      const font = getSelectedFont(s);
+      if (font && font !== "Malgun Gothic") p.set("font", font);
+
+      if (s.sep !== "")
