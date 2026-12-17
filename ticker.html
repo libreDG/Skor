@@ -41,8 +41,8 @@
   <div id="ticker-stage"></div>
 
   <script>
-    // 고정 데이터 소스: 표준 export CSV (MAIN 탭 gid=1716483133, 숫자·문자 혼합 시 누락 방지)
-    const CSV_URL = "https://docs.google.com/spreadsheets/d/1al8jCvQXeswqpfctI6DvP5SJ4iOWohnXKWEQyT6v4l4/export?format=csv&gid=1716483133";
+    // 고정 데이터 소스 (MAIN 탭, gviz CSV 엔드포인트)
+    const CSV_URL = "https://docs.google.com/spreadsheets/d/1al8jCvQXeswqpfctI6DvP5SJ4iOWohnXKWEQyT6v4l4/gviz/tq?tqx=out:csv&sheet=MAIN";
 
     // Firebase Realtime DB URL (Controller.html과 동일)
     const FIREBASE_DB_URL = "https://skorticker-default-rtdb.asia-southeast1.firebasedatabase.app/";
@@ -119,51 +119,4 @@
         return;
       }
 
-      if ((cfg.restartSeq || 0) > lastRestartSeq) {
-        lastRestartSeq = cfg.restartSeq;
-        restartTicker();
-      }
-      if ((cfg.refreshSeq || 0) > lastRefreshSeq) {
-        lastRefreshSeq = cfg.refreshSeq;
-        console.log("[티커] Refresh 명령 수신");
-        fetchSheet(true);
-      }
-    }
-
-    function parseCSV(text) {
-      const rows = [];
-      let row = [], field = "", inQuotes = false;
-      for (let i = 0; i < text.length; i++) {
-        const ch = text[i], next = text[i + 1];
-        if (inQuotes) {
-          if (ch === '"' && next === '"') { field += '"'; i++; }
-          else if (ch === '"') inQuotes = false;
-          else field += ch;
-        } else {
-          if (ch === '"') inQuotes = true;
-          else if (ch === ",") { row.push(field); field = ""; }
-          else if (ch === "\r" && next === "\n") { row.push(field); rows.push(row); row = []; field = ""; i++; }
-          else if (ch === "\n" || ch === "\r") { row.push(field); rows.push(row); row = []; field = ""; }
-          else field += ch;
-        }
-      }
-      if (field.length > 0 || row.length > 0) { row.push(field); rows.push(row); }
-      return rows;
-    }
-
-    function isPlaceholder(text) {
-      const cleaned = text.replace(/[\s,.:]/g, "").toUpperCase();
-      return cleaned === "" || cleaned === "Q";
-    }
-
-    async function fetchSheet(force = false) {
-      try {
-        const url = CSV_URL + "&_t=" + Date.now();
-        const res = await fetch(url, { cache: "no-store" });
-        if (!res.ok) return;
-        const csvText = await res.text();
-        if (!force && csvText === lastCsvRaw) return;
-        lastCsvRaw = csvText;
-
-        const rows = parseCSV(csvText);
-        const start = cfg.skipHeader ?
+      if ((
