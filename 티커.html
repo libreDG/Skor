@@ -59,6 +59,7 @@
       gap: 220,            // 문장 사이 간격 (px)
       size: 42,            // 글자 크기 (px)
       color: "#ffffff",    // 글자 색상
+      font: "",            // 폰트 이름 (비워두면 기본 폰트)
       sep: "",             // 문장 앞 구분 기호 (예: "•", "Q.", "｜")
       sepColor: "#ffd54f", // 구분 기호 색상
       col: 0,              // 읽어올 열 번호 (0=A열, 1=B열, 2=C열...)
@@ -99,6 +100,7 @@
     const GAP_PX = getNumberParam("gap", DEFAULTS.gap, 0);
     const FONT_SIZE_PX = getNumberParam("size", DEFAULTS.size, 10);
     const TEXT_COLOR = getColorParam("color", DEFAULTS.color);
+    const FONT_FAMILY = params.get("font") || DEFAULTS.font;
     const SEPARATOR_TEXT = params.has("sep") ? params.get("sep") : DEFAULTS.sep;
     const SEP_COLOR = getColorParam("sepColor", DEFAULTS.sepColor);
     const COLUMN_INDEX = Math.floor(getNumberParam("col", DEFAULTS.col, 0));
@@ -106,7 +108,11 @@
     const REFRESH_MS = getNumberParam("refresh", DEFAULTS.refresh, 1000);
     const BG_COLOR = getColorParam("bg", DEFAULTS.bg);
 
-    // === 배경색 적용 (지정된 경우만) ===
+    // === 폰트 및 배경색 적용 ===
+    if (FONT_FAMILY) {
+      document.body.style.fontFamily = `"${FONT_FAMILY}", "Malgun Gothic", "Noto Sans KR", "Apple SD Gothic Neo", sans-serif`;
+    }
+
     const stage = document.getElementById("ticker-stage");
     if (BG_COLOR) {
       stage.style.background = BG_COLOR;
@@ -191,104 +197,4 @@
         const start = SKIP_HEADER ? 1 : 0;
         const fresh = [];
 
-        for (let r = start; r < rows.length; r++) {
-          const cell = (rows[r][COLUMN_INDEX] || "").replace(/\s+/g, " ").trim();
-          if (!isPlaceholder(cell)) {
-            fresh.push(cell);
-          }
-        }
-
-        if (fresh.length === 0) return;
-
-        const wasEmpty = playlist.length === 0;
-        playlist = fresh;
-
-        if (wasEmpty) {
-          nextIndex = 0;
-          spawnNext();
-        } else if (nextIndex >= playlist.length) {
-          nextIndex = 0;
-        }
-
-        console.log(
-          `[티커] 갱신 완료 | 문장 수: ${playlist.length} | col=${COLUMN_INDEX} speed=${SPEED_PX_PER_SEC} gap=${GAP_PX} size=${FONT_SIZE_PX}`
-        );
-      } catch (err) {
-        console.error("[티커] 갱신 오류:", err);
-      }
-    }
-
-    // 4. 다음 문장 1개를 오른쪽 끝에서 출발시키기
-    function spawnNext() {
-      if (playlist.length === 0) return;
-
-      const text = playlist[nextIndex];
-      nextIndex = (nextIndex + 1) % playlist.length;
-
-      const el = document.createElement("div");
-      el.className = "ticker-item";
-      el.style.fontSize = FONT_SIZE_PX + "px";
-      el.style.color = TEXT_COLOR;
-
-      if (SEPARATOR_TEXT) {
-        const sep = document.createElement("span");
-        sep.className = "ticker-sep";
-        sep.style.color = SEP_COLOR;
-        sep.textContent = SEPARATOR_TEXT;
-        el.appendChild(sep);
-      }
-
-      el.appendChild(document.createTextNode(text));
-      stage.appendChild(el);
-
-      const width = el.getBoundingClientRect().width;
-      const startX = stage.clientWidth;
-
-      el.style.transform = `translate3d(${startX}px, -50%, 0)`;
-      activeItems.push({ el, x: startX, width });
-    }
-
-    // 5. 매 프레임 부드러운 이동 및 꼬리물기 판정
-    function animate(timestamp) {
-      if (lastTimestamp === null) {
-        lastTimestamp = timestamp;
-      }
-
-      const dt = Math.min((timestamp - lastTimestamp) / 1000, 0.05);
-      lastTimestamp = timestamp;
-
-      const movePx = SPEED_PX_PER_SEC * dt;
-
-      for (let i = activeItems.length - 1; i >= 0; i--) {
-        const item = activeItems[i];
-        item.x -= movePx;
-        item.el.style.transform = `translate3d(${item.x}px, -50%, 0)`;
-
-        if (item.x + item.width < -40) {
-          item.el.remove();
-          activeItems.splice(i, 1);
-        }
-      }
-
-      if (playlist.length > 0) {
-        if (activeItems.length === 0) {
-          spawnNext();
-        } else {
-          const last = activeItems[activeItems.length - 1];
-          const lastRightEdge = last.x + last.width;
-          if (lastRightEdge <= stage.clientWidth - GAP_PX) {
-            spawnNext();
-          }
-        }
-      }
-
-      requestAnimationFrame(animate);
-    }
-
-    // 시작
-    fetchSheet();
-    setInterval(fetchSheet, REFRESH_MS);
-    requestAnimationFrame(animate);
-  </script>
-</body>
-</html>
+        for (let
