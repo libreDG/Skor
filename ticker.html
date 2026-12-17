@@ -15,7 +15,7 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: transparent; /* vMix 오버레이용 투명 배경 */
+      background: transparent;
       font-family: "Malgun Gothic", "Noto Sans KR", "Apple SD Gothic Neo", sans-serif;
     }
 
@@ -33,7 +33,6 @@
       transform: translate3d(0, -50%, 0);
       white-space: nowrap;
       will-change: transform;
-
       font-size: 42px;
       font-weight: 700;
       color: #ffffff;
@@ -52,23 +51,21 @@
   <div id="ticker-stage"></div>
 
   <script>
-    // === 기본 설정값 (URL 파라미터가 없을 때 적용되는 값) ===
     const DEFAULTS = {
-      csv: "https://docs.google.com/spreadsheets/d/e/2PACX-1vR1BLtaPLA6VNFK_ERk3lBqIBKNyiI5p_0NISP20MTjB3lCz4vCqL5-aq2oc50phhfASZVyxy4esTae/pub?output=csv",
-      speed: 160,          // 이동 속도 (초당 픽셀)
-      gap: 220,            // 문장 사이 간격 (px)
-      size: 42,            // 글자 크기 (px)
-      color: "#ffffff",    // 글자 색상
-      font: "",            // 폰트 이름 (비워두면 기본 폰트)
-      sep: "",             // 문장 앞 구분 기호 (예: "•", "Q.", "｜")
-      sepColor: "#ffd54f", // 구분 기호 색상
-      col: 0,              // 읽어올 열 번호 (0=A열, 1=B열, 2=C열...)
-      skipHeader: false,   // 1행 제목 줄 제외 여부
-      refresh: 8000,       // 시트 갱신 주기 (ms)
-      bg: ""               // 배경색 (비워두면 투명, 예: rgba(0,0,0,0.72) 또는 000000)
+      csv: "https://docs.google.com/spreadsheets/d/e/2PACX-1vR1BLtaPLA6VNFK_ERk3lBqIBKNyiI5p_0NISP20MTjB3lCz4vCqL5-aq2oc50phhfASZVyxy4esTae/pub?gid=1716483133&single=true&output=csv",
+      speed: 160,
+      gap: 220,
+      size: 42,
+      color: "#ffffff",
+      font: "",
+      sep: "",
+      sepColor: "#ffd54f",
+      col: 0,
+      skipHeader: true,  // A1 안내 문구("비그릿츠 연동용 시트입니다.") 제외
+      refresh: 8000,
+      bg: ""
     };
 
-    // === URL 파라미터 파싱 ===
     const params = new URLSearchParams(window.location.search);
 
     function getNumberParam(name, fallback, minVal) {
@@ -83,9 +80,7 @@
       const raw = params.get(name);
       if (!raw) return fallback;
       const trimmed = raw.trim();
-      if (/^[0-9a-fA-F]{3,8}$/.test(trimmed)) {
-        return "#" + trimmed;
-      }
+      if (/^[0-9a-fA-F]{3,8}$/.test(trimmed)) return "#" + trimmed;
       return trimmed;
     }
 
@@ -108,7 +103,6 @@
     const REFRESH_MS = getNumberParam("refresh", DEFAULTS.refresh, 1000);
     const BG_COLOR = getColorParam("bg", DEFAULTS.bg);
 
-    // === 폰트 및 배경색 적용 ===
     if (FONT_FAMILY) {
       document.body.style.fontFamily = `"${FONT_FAMILY}", "Malgun Gothic", "Noto Sans KR", "Apple SD Gothic Neo", sans-serif`;
     }
@@ -118,13 +112,11 @@
       stage.style.background = BG_COLOR;
     }
 
-    // === 내부 상태 ===
     let playlist = [];
     let nextIndex = 0;
     const activeItems = [];
     let lastTimestamp = null;
 
-    // 1. RFC 4180 호환 CSV 파서
     function parseCSV(text) {
       const rows = [];
       let row = [];
@@ -174,21 +166,18 @@
       return rows;
     }
 
-    // 2. 자리표시자 필터 ("", "Q", "Q,", "Q.", "Q:")
     function isPlaceholder(text) {
-      const cleaned = text
-        .replace(/[\s,.:]/g, "")
-        .toUpperCase();
+      const cleaned = text.replace(/[\s,.:]/g, "").toUpperCase();
       return cleaned === "" || cleaned === "Q";
     }
 
-    // 3. 구글 시트 CSV fetch 및 목록 갱신
     async function fetchSheet() {
+      console.log("[티커] 요청 시작:", CSV_URL);
       try {
         const urlWithBust = CSV_URL + (CSV_URL.includes("?") ? "&" : "?") + "_t=" + Date.now();
         const res = await fetch(urlWithBust, { cache: "no-store" });
         if (!res.ok) {
-          console.error("[티커] CSV 요청 실패:", res.status);
+          console.error("[티커] CSV 요청 실패 | HTTP 상태:", res.status);
           return;
         }
 
@@ -197,4 +186,103 @@
         const start = SKIP_HEADER ? 1 : 0;
         const fresh = [];
 
-        for (let
+        for (let r = start; r < rows.length; r++) {
+          const cell = (rows[r][COLUMN_INDEX] || "").replace(/\s+/g, " ").trim();
+          if (!isPlaceholder(cell)) {
+            fresh.push(cell);
+          }
+        }
+
+        if (fresh.length === 0) {
+          console.warn(
+            `[티커] 유효 문장 0개 | 전체 행: ${rows.length} | col=${COLUMN_INDEX} | skipHeader=${SKIP_HEADER} | 첫 행 원본:`,
+            rows[0] || "(없음)"
+          );
+          return;
+        }
+
+        const wasEmpty = playlist.length === 0;
+        playlist = fresh;
+
+        if (wasEmpty) {
+          nextIndex = 0;
+          spawnNext();
+        } else if (nextIndex >= playlist.length) {
+          nextIndex = 0;
+        }
+
+        console.log(
+          `[티커] 갱신 완료 | 유효 문장 수: ${playlist.length} | 첫 문장: "${playlist[0].slice(0, 30)}"`
+        );
+      } catch (err) {
+        console.error("[티커] 갱신 오류:", err);
+      }
+    }
+
+    function spawnNext() {
+      if (playlist.length === 0) return;
+
+      const text = playlist[nextIndex];
+      nextIndex = (nextIndex + 1) % playlist.length;
+
+      const el = document.createElement("div");
+      el.className = "ticker-item";
+      el.style.fontSize = FONT_SIZE_PX + "px";
+      el.style.color = TEXT_COLOR;
+
+      if (SEPARATOR_TEXT) {
+        const sep = document.createElement("span");
+        sep.className = "ticker-sep";
+        sep.style.color = SEP_COLOR;
+        sep.textContent = SEPARATOR_TEXT;
+        el.appendChild(sep);
+      }
+
+      el.appendChild(document.createTextNode(text));
+      stage.appendChild(el);
+
+      const width = el.getBoundingClientRect().width;
+      const startX = stage.clientWidth;
+
+      el.style.transform = `translate3d(${startX}px, -50%, 0)`;
+      activeItems.push({ el, x: startX, width });
+    }
+
+    function animate(timestamp) {
+      if (lastTimestamp === null) lastTimestamp = timestamp;
+      const dt = Math.min((timestamp - lastTimestamp) / 1000, 0.05);
+      lastTimestamp = timestamp;
+
+      const movePx = SPEED_PX_PER_SEC * dt;
+
+      for (let i = activeItems.length - 1; i >= 0; i--) {
+        const item = activeItems[i];
+        item.x -= movePx;
+        item.el.style.transform = `translate3d(${item.x}px, -50%, 0)`;
+
+        if (item.x + item.width < -40) {
+          item.el.remove();
+          activeItems.splice(i, 1);
+        }
+      }
+
+      if (playlist.length > 0) {
+        if (activeItems.length === 0) {
+          spawnNext();
+        } else {
+          const last = activeItems[activeItems.length - 1];
+          if (last.x + last.width <= stage.clientWidth - GAP_PX) {
+            spawnNext();
+          }
+        }
+      }
+
+      requestAnimationFrame(animate);
+    }
+
+    fetchSheet();
+    setInterval(fetchSheet, REFRESH_MS);
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
