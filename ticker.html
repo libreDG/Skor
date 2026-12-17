@@ -119,4 +119,164 @@
         return;
       }
 
-      if ((
+      if ((cfg.restartSeq || 0) > lastRestartSeq) {
+        lastRestartSeq = cfg.restartSeq;
+        restartTicker();
+      }
+      if ((cfg.refreshSeq || 0) > lastRefreshSeq) {
+        lastRefreshSeq = cfg.refreshSeq;
+        console.log("[티커] Refresh 명령 수신");
+        fetchSheet(true);
+      }
+    }
+
+    function parseCSV(text) {
+      const rows = [];
+      let row = [], field = "", inQuotes = false;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i], next = text[i + 1];
+        if (inQuotes) {
+          if (ch === '"' && next === '"') { field += '"'; i++; }
+          else if (ch === '"') inQuotes = false;
+          else field += ch;
+        } else {
+          if (ch === '"') inQuotes = true;
+          else if (ch === ",") { row.push(field); field = ""; }
+          else if (ch === "\r" && next === "\n") { row.push(field); rows.push(row); row = []; field = ""; i++; }
+          else if (ch === "\n" || ch === "\r") { row.push(field); rows.push(row); row = []; field = ""; }
+          else field += ch;
+        }
+      }
+      if (field.length > 0 || row.length > 0) { row.push(field); rows.push(row); }
+      return rows;
+    }
+
+    function isPlaceholder(text) {
+      const cleaned = text.replace(/[\s,.:]/g, "").toUpperCase();
+      return cleaned === "" || cleaned === "Q";
+    }
+
+    async function fetchSheet(force = false) {
+      try {
+        const url = CSV_URL + "&_t=" + Date.now();
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) return;
+        const csvText = await res.text();
+        if (!force && csvText === lastCsvRaw) return;
+        lastCsvRaw = csvText;
+
+        const rows = parseCSV(csvText);
+        const start = cfg.skipHeader ? 1 : 0;
+        const fresh = [];
+        for (let r = start; r < rows.length; r++) {
+          const cell = (rows[r][cfg.col || 0] || "").replace(/\s+/g, " ").trim();
+          if (!isPlaceholder(cell)) fresh.push(cell);
+        }
+        if (fresh.length === 0) return;
+
+        const wasEmpty = playlist.length === 0;
+        playlist = fresh;
+        if (wasEmpty) {
+          nextIndex = 0;
+          spawnNext();
+        } else if (nextIndex >= playlist.length) {
+          nextIndex = 0;
+        }
+        console.log(`[티커] 갱신 완료 | 문장 수: ${playlist.length}`);
+      } catch (err) {
+        console.error("[티커] 갱신 오류:", err);
+      }
+    }
+
+    function spawnNext() {
+      if (playlist.length === 0) return;
+      const text = playlist[nextIndex];
+      nextIndex = (nextIndex + 1) % playlist.length;
+
+      const el = document.createElement("div");
+      el.className = "ticker-item";
+      el.style.fontSize = cfg.size + "px";
+      el.style.color = cfg.color;
+
+      if (cfg.sep) {
+        const sep = document.createElement("span");
+        sep.className = "ticker-sep";
+        sep.style.color = cfg.sepColor;
+        sep.textContent = cfg.sep;
+        el.appendChild(sep);
+      }
+      el.appendChild(document.createTextNode(text));
+      stage.appendChild(el);
+
+      const width = el.getBoundingClientRect().width;
+      const startX = stage.clientWidth;
+      el.style.transform = `translate3d(${startX}px, -50%, 0)`;
+      activeItems.push({ el, x: startX, width });
+    }
+
+    function animate(timestamp) {
+      if (lastTimestamp === null) lastTimestamp = timestamp;
+      const dt = Math.min((timestamp - lastTimestamp) / 1000, 0.05);
+      lastTimestamp = timestamp;
+
+      const movePx = Number(cfg.speed) * dt;
+      for (let i = activeItems.length - 1; i >= 0; i--) {
+        const item = activeItems[i];
+        item.x -= movePx;
+        item.el.style.transform = `translate3d(${item.x}px, -50%, 0)`;
+        if (item.x + item.width < -40) {
+          item.el.remove();
+          activeItems.splice(i, 1);
+        }
+      }
+
+      if (playlist.length > 0) {
+        if (activeItems.length === 0) {
+          spawnNext();
+        } else {
+          const last = activeItems[activeItems.length - 1];
+          if (last.x + last.width <= stage.clientWidth - Number(cfg.gap)) spawnNext();
+        }
+      }
+      requestAnimationFrame(animate);
+    }
+
+    // 로컬 제어 수신
+    if ("BroadcastChannel" in window) {
+      new BroadcastChannel(STATE_KEY).onmessage = (e) => applyRemoteState(e.data, false);
+    }
+    window.addEventListener("storage", (e) => {
+      if (e.key === STATE_KEY && e.newValue) {
+        try { applyRemoteState(JSON.parse(e.newValue), false); } catch (err) {}
+      }
+    });
+
+    // Firebase 실시간 폴링
+    async function pollFirebase(isInitial = false) {
+      if (!FIREBASE_DB_URL) return;
+      try {
+        const base = FIREBASE_DB_URL.replace(/\/$/, "");
+        const res = await fetch(`${base}/ticker_state.json?_t=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data) applyRemoteState(data, isInitial);
+      } catch (e) {}
+    }
+
+    // 초기화
+    try {
+      const local = JSON.parse(localStorage.getItem(STATE_KEY));
+      if (local) applyRemoteState(local, true);
+    } catch (e) {}
+
+    applyVisualConfig();
+    fetchSheet(true);
+    resetSheetTimer();
+    if (FIREBASE_DB_URL) {
+      pollFirebase(true);
+      setInterval(() => pollFirebase(false), 1000);
+    }
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
