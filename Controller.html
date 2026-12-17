@@ -194,4 +194,378 @@
       <button id="toggle-visible-btn" class="btn-on">● 송출 중 (ON)</button>
       <button id="restart-btn" class="btn-amber">↺ 처음부터 다시 (Restart)</button>
       <button id="refresh-btn" class="btn-blue">⟳ 시트 즉시 새로고침 (Refresh)</button>
-      <button id="reset-btn" class="btn-gray">기본값 초기화
+      <button id="reset-btn" class="btn-gray">기본값 초기화</button>
+      <span id="status-msg" class="status-msg">준비 완료</span>
+    </div>
+
+    <!-- 실시간 미리보기 -->
+    <div class="preview-box">
+      <div class="preview-header">
+        <span>실시간 미리보기</span>
+        <span id="preview-meta">160 px/s · 간격 220px · 42px</span>
+      </div>
+      <div id="preview-stage"></div>
+    </div>
+
+    <!-- 설정 영역 -->
+    <div class="grid">
+      <div class="card">
+        <h2>폰트 및 글자</h2>
+        <div class="field">
+          <label for="fontPreset">폰트 선택</label>
+          <select id="fontPreset">
+            <option value="Malgun Gothic">맑은 고딕 (Malgun Gothic)</option>
+            <option value="Noto Sans KR">Noto Sans KR</option>
+            <option value="Pretendard">Pretendard</option>
+            <option value="Nanum Gothic">나눔고딕 (Nanum Gothic)</option>
+            <option value="Apple SD Gothic Neo">Apple SD Gothic Neo</option>
+            <option value="custom">직접 입력</option>
+          </select>
+        </div>
+        <div class="field" id="custom-font-wrap" style="display:none;">
+          <label for="customFont">직접 입력 폰트명</label>
+          <input type="text" id="customFont" placeholder="예: Spoqa Han Sans Neo" />
+        </div>
+        <div class="field">
+          <label for="size">글자 크기 <span class="val" id="size-val">42px</span></label>
+          <input type="range" id="size" min="20" max="90" step="1" />
+        </div>
+        <div class="field">
+          <label for="color">글자 색상</label>
+          <input type="color" id="color" />
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>이동 및 시트 동작</h2>
+        <div class="field">
+          <label for="speed">이동 속도 <span class="val" id="speed-val">160 px/s</span></label>
+          <input type="range" id="speed" min="40" max="400" step="5" />
+        </div>
+        <div class="field">
+          <label for="gap">문장 사이 간격 <span class="val" id="gap-val">220px</span></label>
+          <input type="range" id="gap" min="40" max="600" step="10" />
+        </div>
+        <div class="field">
+          <label for="refreshMs">자동 갱신 주기 (ms) <span class="val" id="refreshMs-val">5000</span></label>
+          <input type="number" id="refreshMs" min="2000" step="1000" />
+        </div>
+        <div class="field">
+          <label class="check-row">
+            <input type="checkbox" id="skipHeader" />
+            1행 안내 문구 제외 (A1 건너뛰기)
+          </label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>구분 기호 및 배경</h2>
+        <div class="field">
+          <label for="sep">문장 앞 구분 기호</label>
+          <input type="text" id="sep" placeholder="예: Q. 또는 • 또는 |" />
+        </div>
+        <div class="field">
+          <label for="sepColor">구분 기호 색상</label>
+          <input type="color" id="sepColor" />
+        </div>
+        <div class="field">
+          <label class="check-row" style="margin-bottom:8px;">
+            <input type="checkbox" id="bgTransparent" checked />
+            배경 투명하게 (vMix 오버레이용)
+          </label>
+          <div id="bg-controls" style="display:none;">
+            <label for="bgColor">배경색</label>
+            <input type="color" id="bgColor" style="margin-bottom:8px;" />
+            <label for="bgOpacity">배경 투명도 <span class="val" id="bgOpacity-val">0.72</span></label>
+            <input type="range" id="bgOpacity" min="0.1" max="1" step="0.02" />
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer-note">
+      <span>고정 vMix 송출 주소: <code>https://libredg.github.io/Skor/ticker.html</code></span>
+      <button id="copy-ticker-url" class="btn-gray">티커 주소 복사</button>
+    </div>
+  </div>
+
+  <script>
+    const FIREBASE_DB_URL = "https://skorticker-default-rtdb.asia-southeast1.firebasedatabase.app/";
+    const STATE_KEY = "skor_ticker_state_v2";
+    const TICKER_FIXED_URL = "https://libredg.github.io/Skor/ticker.html";
+
+    const DEFAULTS = {
+      visible: true,
+      fontPreset: "Malgun Gothic",
+      customFont: "",
+      size: 42,
+      color: "#ffffff",
+      speed: 160,
+      gap: 220,
+      sep: "",
+      sepColor: "#ffd54f",
+      refreshMs: 5000,
+      skipHeader: true,
+      bgTransparent: true,
+      bgColor: "#000000",
+      bgOpacity: 0.72,
+      restartSeq: 0,
+      refreshSeq: 0,
+      updatedAt: 0
+    };
+
+    const $ = (id) => document.getElementById(id);
+    const channel = ("BroadcastChannel" in window) ? new BroadcastChannel(STATE_KEY) : null;
+    let state = { ...DEFAULTS };
+    let pushTimer = null;
+
+    if (FIREBASE_DB_URL) {
+      $("conn-badge").textContent = "클라우드 실시간 연동 활성";
+      $("conn-badge").classList.add("ok");
+    }
+
+    function hexToRgba(hex, alpha) {
+      const h = hex.replace("#", "");
+      const r = parseInt(h.substring(0, 2), 16);
+      const g = parseInt(h.substring(2, 4), 16);
+      const b = parseInt(h.substring(4, 6), 16);
+      return `rgba(${r},${g},${b},${alpha})`;
+    }
+
+    function getActiveFont(s) {
+      return s.fontPreset === "custom" ? (s.customFont.trim() || "Malgun Gothic") : s.fontPreset;
+    }
+
+    function showStatus(msg) {
+      $("status-msg").textContent = msg;
+    }
+
+    function toPayload(s) {
+      return {
+        visible: !!s.visible,
+        font: getActiveFont(s),
+        fontPreset: s.fontPreset,
+        customFont: s.customFont,
+        size: Number(s.size),
+        color: s.color,
+        speed: Number(s.speed),
+        gap: Number(s.gap),
+        sep: s.sep,
+        sepColor: s.sepColor,
+        refreshMs: Number(s.refreshMs),
+        skipHeader: !!s.skipHeader,
+        bgTransparent: !!s.bgTransparent,
+        bgColor: s.bgColor,
+        bgOpacity: Number(s.bgOpacity),
+        bg: s.bgTransparent ? "" : hexToRgba(s.bgColor, s.bgOpacity),
+        restartSeq: s.restartSeq || 0,
+        refreshSeq: s.refreshSeq || 0,
+        updatedAt: Date.now()
+      };
+    }
+
+    function pushState(immediate = false) {
+      const payload = toPayload(state);
+      try { localStorage.setItem(STATE_KEY, JSON.stringify(payload)); } catch (e) {}
+      if (channel) channel.postMessage(payload);
+
+      if (FIREBASE_DB_URL) {
+        const send = async () => {
+          try {
+            const base = FIREBASE_DB_URL.replace(/\/$/, "");
+            const res = await fetch(`${base}/ticker_state.json`, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload)
+            });
+            if (!res.ok) throw new Error("HTTP " + res.status);
+            showStatus("티커에 반영됨 (" + new Date().toLocaleTimeString() + ")");
+          } catch (err) {
+            showStatus("전송 오류: " + err.message);
+          }
+        };
+        if (immediate) {
+          clearTimeout(pushTimer);
+          send();
+        } else {
+          clearTimeout(pushTimer);
+          pushTimer = setTimeout(send, 120);
+        }
+      } else {
+        showStatus("저장됨 (" + new Date().toLocaleTimeString() + ")");
+      }
+    }
+
+    function syncUI() {
+      $("fontPreset").value = state.fontPreset;
+      $("customFont").value = state.customFont;
+      $("custom-font-wrap").style.display = state.fontPreset === "custom" ? "block" : "none";
+      $("size").value = state.size;
+      $("size-val").textContent = `${state.size}px`;
+      $("color").value = state.color;
+      $("speed").value = state.speed;
+      $("speed-val").textContent = `${state.speed} px/s`;
+      $("gap").value = state.gap;
+      $("gap-val").textContent = `${state.gap}px`;
+      $("refreshMs").value = state.refreshMs;
+      $("refreshMs-val").textContent = `${state.refreshMs}`;
+      $("skipHeader").checked = !!state.skipHeader;
+      $("sep").value = state.sep;
+      $("sepColor").value = state.sepColor;
+      $("bgTransparent").checked = !!state.bgTransparent;
+      $("bgColor").value = state.bgColor;
+      $("bgOpacity").value = state.bgOpacity;
+      $("bgOpacity-val").textContent = `${state.bgOpacity}`;
+      $("bg-controls").style.display = state.bgTransparent ? "none" : "block";
+
+      const vBtn = $("toggle-visible-btn");
+      if (state.visible) {
+        vBtn.textContent = "● 송출 중 (ON)";
+        vBtn.className = "btn-on";
+      } else {
+        vBtn.textContent = "○ 숨김 (OFF)";
+        vBtn.className = "btn-off";
+      }
+
+      $("preview-meta").textContent = `${state.speed} px/s · 간격 ${state.gap}px · ${state.size}px`;
+      const pStage = $("preview-stage");
+      pStage.style.opacity = state.visible ? "1" : "0.2";
+      pStage.style.background = state.bgTransparent ? "transparent" : hexToRgba(state.bgColor, state.bgOpacity);
+    }
+
+    // 미리보기 애니메이션
+    const pStage = $("preview-stage");
+    const active = [];
+    let lastTs = null;
+
+    function resetPreview() {
+      active.forEach((a) => a.el.remove());
+      active.length = 0;
+    }
+
+    function spawnPreview() {
+      const el = document.createElement("div");
+      el.className = "preview-item";
+      el.style.fontFamily = `"${getActiveFont(state)}", "Malgun Gothic", sans-serif`;
+      el.style.fontSize = `${state.size}px`;
+      el.style.color = state.color;
+      if (state.sep) {
+        const sp = document.createElement("span");
+        sp.style.color = state.sepColor;
+        sp.style.marginRight = "14px";
+        sp.textContent = state.sep;
+        el.appendChild(sp);
+      }
+      el.appendChild(document.createTextNode("고정 URL 티커 컨트롤러 실시간 미리보기 문장입니다."));
+      pStage.appendChild(el);
+      const width = el.getBoundingClientRect().width;
+      const startX = pStage.clientWidth;
+      el.style.transform = `translate3d(${startX}px, -50%, 0)`;
+      active.push({ el, x: startX, width });
+    }
+
+    function animate(ts) {
+      if (lastTs === null) lastTs = ts;
+      const dt = Math.min((ts - lastTs) / 1000, 0.05);
+      lastTs = ts;
+      const move = Number(state.speed) * dt;
+      for (let i = active.length - 1; i >= 0; i--) {
+        active[i].x -= move;
+        active[i].el.style.transform = `translate3d(${active[i].x}px, -50%, 0)`;
+        if (active[i].x + active[i].width < -40) {
+          active[i].el.remove();
+          active.splice(i, 1);
+        }
+      }
+      if (active.length === 0) {
+        spawnPreview();
+      } else {
+        const last = active[active.length - 1];
+        if (last.x + last.width <= pStage.clientWidth - Number(state.gap)) spawnPreview();
+      }
+      requestAnimationFrame(animate);
+    }
+
+    // 버튼 이벤트
+    $("toggle-visible-btn").addEventListener("click", () => {
+      state.visible = !state.visible;
+      syncUI();
+      pushState(true);
+    });
+
+    $("restart-btn").addEventListener("click", () => {
+      state.restartSeq = Date.now();
+      resetPreview();
+      pushState(true);
+      showStatus("Restart 명령 전송됨");
+    });
+
+    $("refresh-btn").addEventListener("click", () => {
+      state.refreshSeq = Date.now();
+      pushState(true);
+      showStatus("Refresh 명령 전송됨");
+    });
+
+    $("reset-btn").addEventListener("click", () => {
+      state = { ...DEFAULTS, restartSeq: state.restartSeq, refreshSeq: state.refreshSeq };
+      syncUI();
+      resetPreview();
+      pushState(true);
+    });
+
+    $("copy-ticker-url").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(TICKER_FIXED_URL);
+        showStatus("티커 고정 URL이 복사되었습니다.");
+      } catch (e) {
+        showStatus(TICKER_FIXED_URL);
+      }
+    });
+
+    // 입력 이벤트
+    const bindIds = [
+      "fontPreset", "customFont", "size", "color", "speed", "gap",
+      "refreshMs", "skipHeader", "sep", "sepColor", "bgTransparent", "bgColor", "bgOpacity"
+    ];
+    bindIds.forEach((id) => {
+      const el = $(id);
+      const handler = () => {
+        if (el.type === "checkbox") state[id] = el.checked;
+        else if (el.type === "range" || el.type === "number") state[id] = Number(el.value);
+        else state[id] = el.value;
+        syncUI();
+        if (["fontPreset", "customFont", "size", "color", "sep", "sepColor"].includes(id)) {
+          resetPreview();
+        }
+        pushState(false);
+      };
+      el.addEventListener("input", handler);
+      el.addEventListener("change", handler);
+    });
+
+    // 초기 상태 로드
+    async function init() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(STATE_KEY));
+        if (saved) state = { ...DEFAULTS, ...saved };
+      } catch (e) {}
+
+      if (FIREBASE_DB_URL) {
+        try {
+          const base = FIREBASE_DB_URL.replace(/\/$/, "");
+          const res = await fetch(`${base}/ticker_state.json`, { cache: "no-store" });
+          if (res.ok) {
+            const remote = await res.json();
+            if (remote) state = { ...DEFAULTS, ...remote };
+          }
+        } catch (e) {}
+      }
+
+      syncUI();
+      requestAnimationFrame(animate);
+    }
+
+    init();
+  </script>
+</body>
+</html>
