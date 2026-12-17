@@ -41,8 +41,8 @@
   <div id="ticker-stage"></div>
 
   <script>
-    // 고정 데이터 소스 (MAIN 탭)
-    const CSV_URL = "https://docs.google.com/spreadsheets/d/1al8jCvQXeswqpfctI6DvP5SJ4iOWohnXKWEQyT6v4l4/gviz/tq?tqx=out:csv&sheet=MAIN";
+    // 고정 데이터 소스: 표준 export CSV (MAIN 탭 gid=1716483133, 숫자·문자 혼합 시 누락 방지)
+    const CSV_URL = "https://docs.google.com/spreadsheets/d/1al8jCvQXeswqpfctI6DvP5SJ4iOWohnXKWEQyT6v4l4/export?format=csv&gid=1716483133";
 
     // Firebase Realtime DB URL (Controller.html과 동일)
     const FIREBASE_DB_URL = "https://skorticker-default-rtdb.asia-southeast1.firebasedatabase.app/";
@@ -166,117 +166,4 @@
         lastCsvRaw = csvText;
 
         const rows = parseCSV(csvText);
-        const start = cfg.skipHeader ? 1 : 0;
-        const fresh = [];
-        for (let r = start; r < rows.length; r++) {
-          const cell = (rows[r][cfg.col || 0] || "").replace(/\s+/g, " ").trim();
-          if (!isPlaceholder(cell)) fresh.push(cell);
-        }
-        if (fresh.length === 0) return;
-
-        const wasEmpty = playlist.length === 0;
-        playlist = fresh;
-        if (wasEmpty) {
-          nextIndex = 0;
-          spawnNext();
-        } else if (nextIndex >= playlist.length) {
-          nextIndex = 0;
-        }
-        console.log(`[티커] 갱신 완료 | 문장 수: ${playlist.length}`);
-      } catch (err) {
-        console.error("[티커] 갱신 오류:", err);
-      }
-    }
-
-    function spawnNext() {
-      if (playlist.length === 0) return;
-      const text = playlist[nextIndex];
-      nextIndex = (nextIndex + 1) % playlist.length;
-
-      const el = document.createElement("div");
-      el.className = "ticker-item";
-      el.style.fontSize = cfg.size + "px";
-      el.style.color = cfg.color;
-
-      if (cfg.sep) {
-        const sep = document.createElement("span");
-        sep.className = "ticker-sep";
-        sep.style.color = cfg.sepColor;
-        sep.textContent = cfg.sep;
-        el.appendChild(sep);
-      }
-      el.appendChild(document.createTextNode(text));
-      stage.appendChild(el);
-
-      const width = el.getBoundingClientRect().width;
-      const startX = stage.clientWidth;
-      el.style.transform = `translate3d(${startX}px, -50%, 0)`;
-      activeItems.push({ el, x: startX, width });
-    }
-
-    function animate(timestamp) {
-      if (lastTimestamp === null) lastTimestamp = timestamp;
-      const dt = Math.min((timestamp - lastTimestamp) / 1000, 0.05);
-      lastTimestamp = timestamp;
-
-      const movePx = Number(cfg.speed) * dt;
-      for (let i = activeItems.length - 1; i >= 0; i--) {
-        const item = activeItems[i];
-        item.x -= movePx;
-        item.el.style.transform = `translate3d(${item.x}px, -50%, 0)`;
-        if (item.x + item.width < -40) {
-          item.el.remove();
-          activeItems.splice(i, 1);
-        }
-      }
-
-      if (playlist.length > 0) {
-        if (activeItems.length === 0) {
-          spawnNext();
-        } else {
-          const last = activeItems[activeItems.length - 1];
-          if (last.x + last.width <= stage.clientWidth - Number(cfg.gap)) spawnNext();
-        }
-      }
-      requestAnimationFrame(animate);
-    }
-
-    // 로컬 제어 수신
-    if ("BroadcastChannel" in window) {
-      new BroadcastChannel(STATE_KEY).onmessage = (e) => applyRemoteState(e.data, false);
-    }
-    window.addEventListener("storage", (e) => {
-      if (e.key === STATE_KEY && e.newValue) {
-        try { applyRemoteState(JSON.parse(e.newValue), false); } catch (err) {}
-      }
-    });
-
-    // Firebase 실시간 폴링
-    async function pollFirebase(isInitial = false) {
-      if (!FIREBASE_DB_URL) return;
-      try {
-        const base = FIREBASE_DB_URL.replace(/\/$/, "");
-        const res = await fetch(`${base}/ticker_state.json?_t=${Date.now()}`, { cache: "no-store" });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (data) applyRemoteState(data, isInitial);
-      } catch (e) {}
-    }
-
-    // 초기화
-    try {
-      const local = JSON.parse(localStorage.getItem(STATE_KEY));
-      if (local) applyRemoteState(local, true);
-    } catch (e) {}
-
-    applyVisualConfig();
-    fetchSheet(true);
-    resetSheetTimer();
-    if (FIREBASE_DB_URL) {
-      pollFirebase(true);
-      setInterval(() => pollFirebase(false), 1000);
-    }
-    requestAnimationFrame(animate);
-  </script>
-</body>
-</html>
+        const start = cfg.skipHeader ?
